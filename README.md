@@ -8,7 +8,6 @@ memory-hierarchy experiments.
 
 - Dataset and team: [`docs/phase0_proposal.md`](docs/phase0_proposal.md)
 - Phase 1 report: [`report.pdf`](report.pdf) (source in `docs/report/`)
-- Download instructions: [`data/README.md`](data/README.md)
 
 ## Repository layout
 
@@ -18,7 +17,7 @@ memory-hierarchy experiments.
 | `include/`, `src/` | shared analytics code, `serial`, `openmp`, `cache_test`, `false_sharing` |
 | `scripts/` | build wrappers, benchmark runner, summary tables, plots, profiling |
 | `tests/` | synthetic tests, result comparison, PyArrow cross-check |
-| `data/` | download instructions and a 10k-row sample (full data is not committed) |
+| `data/` | Local datasets. Entire directory is ignored by Git. |
 | `results/` | raw timings, summary tables, experiment logs, preprocessing statistics |
 | `plots/` | figures used in the report |
 | `docs/` | Phase 0 proposal and report source |
@@ -74,7 +73,7 @@ Rules, applied in order (each dropped row is counted under its first failing rul
 | | records | size |
 |---|---|---|
 | before (12 Parquet files) | 48,722,602 | 829,973,299 B compressed, 1.29 GB uncompressed |
-| after (CSV) | 47,316,745 | 536,349,586 B |
+| after (CSV) | 47,319,644 | 1,025,364,071 B (977.86 MiB) |
 | 100 MB sample | 9,250,534 | 104,857,584 B |
 | 250 MB sample | 23,126,336 | 262,144,884 B |
 
@@ -150,3 +149,26 @@ gprof build-gprof/serial gmon.out > results/profiling/gprof_serial.txt
 On Linux, hardware counters can be collected with
 `perf stat -e cycles,instructions,cache-references,cache-misses ./build/cache_test --input ... --stride 1`
 (repeat for other strides).
+
+## Phase 2: MPI
+
+Phase 2 adds distributed processing using MPI.
+
+Each process reads a separate, newline-aligned portion of the cleaned taxi CSV. The processes aggregate their local records, then combine trip counts and distance totals using MPI.
+
+Build:
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --parallel
+
+Run with four processes:
+
+    mpirun --oversubscribe -np 4 ./build/mpi_taxi \
+        --input data/processed/taxi_2025_clean.csv \
+        --output results/mpi.csv
+
+Run the automated MPI tests:
+
+    ctest --test-dir build --output-on-failure
+
+The MPI program supports multiple processes on one computer. Multi-node execution can be configured separately.

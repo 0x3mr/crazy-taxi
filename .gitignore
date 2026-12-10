@@ -1,6 +1,4 @@
-/data/*
-!/data/README.md
-!/data/sample/
+/data/
 /build*/
 /cmake-build-*/
 *.o

@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(crazy_taxi VERSION 1.1 LANGUAGES CXX)
 include(CTest)
 find_package(OpenMP)
+find_package(MPI REQUIRED COMPONENTS CXX)
 find_package(Python3 COMPONENTS Interpreter)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -41,6 +42,9 @@ target_link_libraries(openmp PRIVATE taxi_analytics)
 add_executable(cache_test src/cache_test.cpp)
 target_link_libraries(cache_test PRIVATE taxi_analytics)
 
+add_executable(mpi_taxi src/mpi_taxi.cpp)
+target_link_libraries(mpi_taxi PRIVATE taxi_analytics MPI::MPI_CXX)
+
 if(OpenMP_CXX_FOUND)
   target_link_libraries(openmp PRIVATE OpenMP::OpenMP_CXX)
   target_compile_definitions(openmp PRIVATE TAXI_HAS_OPENMP=1)
@@ -58,4 +62,15 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME preprocessing_synthetic COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_preprocessing.py)
   add_test(NAME benchmark_smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark.py
     --smoke --serial $<TARGET_FILE:serial> --openmp $<TARGET_FILE:openmp> --output ${CMAKE_CURRENT_BINARY_DIR}/smoke_timings.csv)
+
+  add_test(NAME mpi_synthetic
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mpi.py
+      --mpi $<TARGET_FILE:mpi_taxi>
+      --serial $<TARGET_FILE:serial>
+      --mpiexec ${MPIEXEC_EXECUTABLE}
+  )
+
+  set_tests_properties(mpi_synthetic PROPERTIES TIMEOUT 120 PROCESSORS 4)
+
 endif()
