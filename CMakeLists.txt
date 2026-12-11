@@ -70,7 +70,7 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   if(MPI_CXX_FOUND)
     set(mpi_numproc_args)
     if(MPIEXEC_NUMPROC_FLAG)
-      set(mpi_numproc_args --numproc-flag ${MPIEXEC_NUMPROC_FLAG})
+      set(mpi_numproc_args "--numproc-flag=${MPIEXEC_NUMPROC_FLAG}")
     endif()
     add_test(NAME mpi_synthetic
       COMMAND ${Python3_EXECUTABLE}
