@@ -123,3 +123,17 @@ The point-to-point ping-pong benchmark (`results/phase2/pingpong.csv`, 1,000 tim
 - **Bandwidth-dominated region (16 KiB – 1 MiB):** Effective bandwidth climbs steadily from 4,895 MB/s (16 KiB) to 10,206 MB/s (64 KiB), 14,066 MB/s (256 KiB), and peaks at **15,652 MB/s** (~15.65 GB/s, RTT = 133.98 µs) at 1 MiB, reflecting single-node DRAM/shared-memory copy throughput. At 4 MiB (exceeding per-core L2 and approaching the 6 MiB shared L3), cache eviction drops bandwidth to **9,416 MB/s** (RTT = 890.86 µs).
 - **Application relevance:** `mpi_taxi` reduces 6,360 bins of `(uint64_t count, double sum)`, roughly **101,760 bytes** per rank. At 101,760 B, ping-pong measures **17.32 µs RTT** (8.66 µs one-way) and **11,752 MB/s**. This sub-millisecond transfer cost explains why `reduction_ms` remains under **0.7 ms** even at 8 ranks and why communication is not the bottleneck in single-node runs.
 
+
+## Correctness run script and multi-node hostfile
+
+`scripts/run_mpi.sh [input] [hostfile]` runs `mpi_taxi` at 1, 2, 4 and 8 ranks, prints each `mpirun` command, and checks every output against `serial` with `tests/validate_results.py`. Outputs go to `results/phase2/runs/` (git-ignored).
+
+- Single node: ranks use `--map-by core --bind-to core`. If there are more ranks than cores, the script switches to `--oversubscribe --bind-to none` and warns that timings are not meaningful.
+- Multi-node: copy `hostfile.example` to `hostfile`, list your nodes, and pass it as the second argument. Ranks are then placed with `--map-by node`. Every node needs Open MPI, the build, and the dataset at the same path.
+- As root in a container, Open MPI also needs `OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`.
+
+### Linux verification (cloud container)
+
+Ubuntu 24.04, Open MPI 4.1.6, 4 cores: all 6 CTest tests passed (`analytics_synthetic`, `results_validation`, `thread_pool_sample`, `preprocessing_synthetic`, `benchmark_smoke`, `mpi_synthetic`). `mpi_synthetic` passed at 1, 2, 4 and 8 ranks; 8 ranks used the test's `--oversubscribe` retry. `run_mpi.sh` was tested on the 10k sample at 1/2/4/8 ranks and with a localhost hostfile. Smoke runs produced the expected 7 timing rows, 13 ping-pong rows, 3 summary CSVs and 9 plots. The committed `results/phase2/ctest_report.txt` predates the launcher fix.
+
+Still to run on real hardware: a 2+ node hostfile run, `run_mpi.sh` on the full 536 MB dataset, and the 8-rank timings, which were measured on a 4-core / 8-thread machine (so 8 ranks shared physical cores).
