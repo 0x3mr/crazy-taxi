@@ -1,0 +1,109 @@
+Test project /home/khalid/Desktop/parallel Phase 2/crazy-taxi/build
+    Start 1: analytics_synthetic
+1/5 Test #1: analytics_synthetic ..............   Passed    2.85 sec
+    Start 2: results_validation
+2/5 Test #2: results_validation ...............   Passed    0.08 sec
+    Start 3: preprocessing_synthetic
+3/5 Test #3: preprocessing_synthetic ..........   Passed    0.05 sec
+    Start 4: benchmark_smoke
+4/5 Test #4: benchmark_smoke ..................   Passed    0.56 sec
+    Start 5: mpi_synthetic
+5/5 Test #5: mpi_synthetic ....................***Failed    1.00 sec
+
+Running: Sequential reference for uneven dataset
+records=257
+groups=120
+strategy=dense
+read_ms=0.040188
+parse_ms=0.017218
+loading_ms=0.057406
+aggregation_ms=0.055366
+writing_ms=0.12284
+end_to_end_ms=0.235612
+
+
+Running: MPI with 1 processes
+
+========== MPI TAXI RESULTS ==========
+processes=1
+file_bytes=4865
+records=257
+groups=120
+min_zone=1
+max_zone=265
+init_ms=74.1697
+open_partition_ms=0.381285
+read_ms=0.038443
+parse_ms=0.021804
+zone_range_ms=0.000295
+aggregation_ms=0.051699
+reduction_ms=0.048406
+writing_ms=0.183803
+end_to_end_ms=74.9186
+output=/tmp/crazy-taxi-mpi-jv1vuzep/mpi_1.csv
+
+PASS: 120 groups match across 257 trips
+
+Running: MPI with 2 processes
+
+========== MPI TAXI RESULTS ==========
+processes=2
+file_bytes=4865
+records=257
+groups=120
+min_zone=1
+max_zone=265
+init_ms=64.2567
+open_partition_ms=0.643031
+read_ms=0.062719
+parse_ms=0.025833
+zone_range_ms=0.009104
+aggregation_ms=0.042243
+reduction_ms=0.059458
+writing_ms=0.15038
+end_to_end_ms=65.2731
+output=/tmp/crazy-taxi-mpi-jv1vuzep/mpi_2.csv
+
+PASS: 120 groups match across 257 trips
+
+Running: MPI with 4 processes
+
+--------------------------------------------------------------------------
+Sorry!  You were supposed to get help about:
+    prte-rmaps-base:alloc-error
+But I couldn't open the help file:
+    /usr/lib/x86_64-linux-gnu/pmix2/share/pmix/help-prte-rmaps-base.txt: No such file or directory
+    /usr/lib/x86_64-linux-gnu/prrte3/share/prte/help-prte-rmaps-base.txt: No such file or directory.
+Sorry!
+--------------------------------------------------------------------------
+
+
+Traceback (most recent call last):
+  File "/home/khalid/Desktop/parallel Phase 2/crazy-taxi/tests/test_mpi.py", line 279, in <module>
+    main()
+    ~~~~^^
+  File "/home/khalid/Desktop/parallel Phase 2/crazy-taxi/tests/test_mpi.py", line 190, in main
+    run_mpi(
+    ~~~~~~~^
+        args,
+        ^^^^^
+    ...<3 lines>...
+        oversubscribe
+        ^^^^^^^^^^^^^
+    )
+    ^
+  File "/home/khalid/Desktop/parallel Phase 2/crazy-taxi/tests/test_mpi.py", line 137, in run_mpi
+    run(command, f"MPI with {process_count} processes")
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/khalid/Desktop/parallel Phase 2/crazy-taxi/tests/test_mpi.py", line 27, in run
+    raise RuntimeError(f"{description} failed")
+RuntimeError: MPI with 4 processes failed
+
+
+80% tests passed, 1 tests failed out of 5
+
+Total Test time (real) =   4.55 sec
+
+The following tests FAILED:
+	  5 - mpi_synthetic (Failed)
+Errors while running CTest
