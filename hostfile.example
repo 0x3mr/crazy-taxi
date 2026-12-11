@@ -1,0 +1,5 @@
+# Example Open MPI hostfile for a multi-node run (copy to ./hostfile and edit).
+# Every node needs Open MPI, the built binaries and the dataset at the same paths.
+# Usage: scripts/run_mpi.sh data/processed/taxi_2025_clean.csv hostfile
+node1 slots=4
+node2 slots=4
