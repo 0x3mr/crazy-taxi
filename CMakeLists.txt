@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(crazy_taxi VERSION 1.1 LANGUAGES CXX)
 include(CTest)
 find_package(OpenMP)
-find_package(MPI REQUIRED COMPONENTS CXX)
+find_package(MPI COMPONENTS CXX)
 find_package(Python3 COMPONENTS Interpreter)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -42,8 +42,12 @@ target_link_libraries(openmp PRIVATE taxi_analytics)
 add_executable(cache_test src/cache_test.cpp)
 target_link_libraries(cache_test PRIVATE taxi_analytics)
 
-add_executable(mpi_taxi src/mpi_taxi.cpp)
-target_link_libraries(mpi_taxi PRIVATE taxi_analytics MPI::MPI_CXX)
+if(MPI_CXX_FOUND)
+  add_executable(mpi_taxi src/mpi_taxi.cpp)
+  target_link_libraries(mpi_taxi PRIVATE taxi_analytics MPI::MPI_CXX)
+else()
+  message(WARNING "MPI was not found: mpi_taxi and mpi_synthetic are not built")
+endif()
 
 if(OpenMP_CXX_FOUND)
   target_link_libraries(openmp PRIVATE OpenMP::OpenMP_CXX)
@@ -63,14 +67,22 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME benchmark_smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark.py
     --smoke --serial $<TARGET_FILE:serial> --openmp $<TARGET_FILE:openmp> --output ${CMAKE_CURRENT_BINARY_DIR}/smoke_timings.csv)
 
-  add_test(NAME mpi_synthetic
-    COMMAND ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mpi.py
-      --mpi $<TARGET_FILE:mpi_taxi>
-      --serial $<TARGET_FILE:serial>
-      --mpiexec ${MPIEXEC_EXECUTABLE}
-  )
+  if(MPI_CXX_FOUND)
+    set(mpi_numproc_args)
+    if(MPIEXEC_NUMPROC_FLAG)
+      set(mpi_numproc_args --numproc-flag ${MPIEXEC_NUMPROC_FLAG})
+    endif()
+    add_test(NAME mpi_synthetic
+      COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mpi.py
+        --mpi $<TARGET_FILE:mpi_taxi>
+        --serial $<TARGET_FILE:serial>
+        --openmp $<TARGET_FILE:openmp>
+        --mpiexec ${MPIEXEC_EXECUTABLE}
+        ${mpi_numproc_args}
+    )
 
-  set_tests_properties(mpi_synthetic PROPERTIES TIMEOUT 120 PROCESSORS 4)
+    set_tests_properties(mpi_synthetic PROPERTIES TIMEOUT 120 PROCESSORS 8)
+  endif()
 
 endif()

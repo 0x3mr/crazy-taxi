@@ -23,6 +23,7 @@ constexpr int kPartitionTag = 100;
 struct Options {
     std::filesystem::path input = "data/processed/taxi_2025_clean.csv";
     std::filesystem::path output = "results/mpi.csv";
+    bool verbose = false;
 };
 
 void mpi_check(int code, std::string_view operation) {
@@ -45,6 +46,11 @@ Options parse_options(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
+
+        if (arg == "--verbose") {
+            options.verbose = true;
+            continue;
+        }
 
         if (i + 1 >= argc) {
             throw std::runtime_error("Missing value for " + arg);
@@ -370,9 +376,11 @@ std::string read_partition_collectively(
     return data;
 }
 
-int run_application(int argc, char** argv, int rank, int process_count) {
+int run_application(int argc, char** argv, int rank, int process_count, double init_ms) {
+    const double app_start = MPI_Wtime();
     const Options options = parse_options(argc, argv);
 
+    const double open_partition_start = MPI_Wtime();
     MPI_File file = MPI_FILE_NULL;
 
     mpi_check(
@@ -420,20 +428,21 @@ int run_application(int argc, char** argv, int rank, int process_count) {
         );
 
     const std::uint64_t local_bytes = range[1] - range[0];
+    const double open_partition_ms = (MPI_Wtime() - open_partition_start) * 1000.0;
 
-    std::cerr
-        << "rank=" << rank
-        << " start=" << range[0]
-        << " end=" << range[1]
-        << " bytes=" << local_bytes
-        << '\n';
+    if (options.verbose) {
+        std::cerr
+            << "rank=" << rank
+            << " start=" << range[0]
+            << " end=" << range[1]
+            << " bytes=" << local_bytes
+            << '\n';
+    }
 
     mpi_check(
         MPI_Barrier(MPI_COMM_WORLD),
         "MPI_Barrier before processing"
     );
-
-    const double total_start = MPI_Wtime();
 
     // 1. Read the assigned byte range.
     const double read_start = MPI_Wtime();
@@ -467,6 +476,8 @@ int run_application(int argc, char** argv, int rank, int process_count) {
         parse_error = e.what();
     }
 
+    const double parse_ms = (MPI_Wtime() - parse_start) * 1000.0;
+
     int all_parse_ok = 0;
 
     mpi_check(
@@ -485,19 +496,19 @@ int run_application(int argc, char** argv, int rank, int process_count) {
         if (!parse_ok) {
             std::cerr
                 << "Rank " << rank
-                << " parsing error: " << parse_error
+                << " parsing error (partition-local line): " << parse_error
                 << '\n';
         }
 
         throw std::runtime_error("At least one process failed to parse its partition");
     }
 
-    const double parse_ms = (MPI_Wtime() - parse_start) * 1000.0;
-
     const std::uint64_t local_records =
         static_cast<std::uint64_t>(local_trips.size());
 
     // 3. Determine one common zone range for all processes.
+    const double zone_range_start = MPI_Wtime();
+
     int local_min_zone = std::numeric_limits<int>::max();
     int local_max_zone = std::numeric_limits<int>::min();
 
@@ -533,163 +544,173 @@ int run_application(int argc, char** argv, int rank, int process_count) {
         "MPI_Allreduce maximum zone"
     );
 
-    if (global_min_zone == std::numeric_limits<int>::max()) {
-        throw std::runtime_error("No taxi records were found in the input file");
-    }
+    const double zone_range_ms = (MPI_Wtime() - zone_range_start) * 1000.0;
 
-    const std::int64_t zone_count =
-        static_cast<std::int64_t>(global_max_zone) -
-        static_cast<std::int64_t>(global_min_zone) + 1;
-
-    if (zone_count <= 0) {
-        throw std::runtime_error("Invalid pickup zone range");
-    }
-
-    const std::uint64_t bin_count =
-        static_cast<std::uint64_t>(zone_count) * taxi::kHours;
-
-    if (bin_count > taxi::kMaxDenseBins ||
-        bin_count > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
-        throw std::runtime_error(
-            "Pickup zone range is too large for the dense MPI aggregation table"
-        );
-    }
-
-    const int mpi_bin_count = static_cast<int>(bin_count);
-
-    // 4. Aggregate locally using the same DenseTable as Phase 1.
-    const double aggregation_start = MPI_Wtime();
-
-    taxi::DenseTable local_table(global_min_zone, global_max_zone);
-
-    for (const auto& trip : local_trips) {
-        local_table.add(trip);
-    }
-
-    const double aggregation_ms =
-        (MPI_Wtime() - aggregation_start) * 1000.0;
-
-    // 5. Combine all local statistics.
-    const double reduction_start = MPI_Wtime();
-
-    std::vector<std::uint64_t> global_counts;
-    std::vector<double> global_sums;
-
-    if (rank == 0) {
-        global_counts.resize(static_cast<std::size_t>(bin_count));
-        global_sums.resize(static_cast<std::size_t>(bin_count));
-    }
-
-    std::uint64_t dummy_count = 0;
-    double dummy_sum = 0.0;
-
-    mpi_check(
-        MPI_Reduce(
-            local_table.counts.data(),
-            rank == 0 ? global_counts.data() : &dummy_count,
-            mpi_bin_count,
-            MPI_UINT64_T,
-            MPI_SUM,
-            0,
-            MPI_COMM_WORLD
-        ),
-        "MPI_Reduce trip counts"
-    );
-
-    mpi_check(
-        MPI_Reduce(
-            local_table.sums.data(),
-            rank == 0 ? global_sums.data() : &dummy_sum,
-            mpi_bin_count,
-            MPI_DOUBLE,
-            MPI_SUM,
-            0,
-            MPI_COMM_WORLD
-        ),
-        "MPI_Reduce distance sums"
-    );
-
-    std::uint64_t global_records = 0;
-
-    mpi_check(
-        MPI_Reduce(
-            &local_records,
-            &global_records,
-            1,
-            MPI_UINT64_T,
-            MPI_SUM,
-            0,
-            MPI_COMM_WORLD
-        ),
-        "MPI_Reduce total records"
-    );
-
-    const double reduction_ms =
-        (MPI_Wtime() - reduction_start) * 1000.0;
-
-    // 6. Only rank 0 writes the combined results.
+    double aggregation_ms = 0.0;
+    double reduction_ms = 0.0;
     double writing_ms = 0.0;
+    std::uint64_t global_records = 0;
     std::size_t group_count = 0;
 
-    if (rank == 0) {
-        const double writing_start = MPI_Wtime();
+    if (global_min_zone == std::numeric_limits<int>::max()) {
+        if (rank == 0) {
+            const double writing_start = MPI_Wtime();
+            taxi::write_results(options.output, taxi::Results{});
+            writing_ms = (MPI_Wtime() - writing_start) * 1000.0;
+        }
+        global_min_zone = 0;
+        global_max_zone = 0;
+    } else {
+        const std::int64_t zone_count =
+            static_cast<std::int64_t>(global_max_zone) -
+            static_cast<std::int64_t>(global_min_zone) + 1;
 
-        taxi::Results results;
-
-        for (int zone = global_min_zone; zone <= global_max_zone; ++zone) {
-            for (int hour = 0; hour < taxi::kHours; ++hour) {
-                const std::size_t index =
-                    static_cast<std::size_t>(zone - global_min_zone) *
-                    taxi::kHours +
-                    static_cast<std::size_t>(hour);
-
-                if (global_counts[index] == 0) {
-                    continue;
-                }
-
-                results.emplace(
-                    taxi::Key{zone, hour},
-                    taxi::Aggregate{
-                        global_counts[index],
-                        global_sums[index]
-                    }
-                );
-            }
+        if (zone_count <= 0) {
+            throw std::runtime_error("Invalid pickup zone range");
         }
 
-        const std::uint64_t counted_records = std::accumulate(
-            global_counts.begin(),
-            global_counts.end(),
-            std::uint64_t{0}
-        );
+        const std::uint64_t bin_count =
+            static_cast<std::uint64_t>(zone_count) * taxi::kHours;
 
-        if (counted_records != global_records) {
+        if (bin_count > taxi::kMaxDenseBins ||
+            bin_count > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
             throw std::runtime_error(
-                "Record count mismatch after MPI reduction"
+                "Pickup zone range is too large for the dense MPI aggregation table"
             );
         }
 
-        taxi::write_results(options.output, results);
+        const int mpi_bin_count = static_cast<int>(bin_count);
 
-        group_count = results.size();
+        // 4. Aggregate locally using the same DenseTable as Phase 1.
+        const double aggregation_start = MPI_Wtime();
 
-        writing_ms = (MPI_Wtime() - writing_start) * 1000.0;
+        taxi::DenseTable local_table(global_min_zone, global_max_zone);
+
+        for (const auto& trip : local_trips) {
+            local_table.add(trip);
+        }
+
+        aggregation_ms = (MPI_Wtime() - aggregation_start) * 1000.0;
+
+        // 5. Combine all local statistics.
+        const double reduction_start = MPI_Wtime();
+
+        std::vector<std::uint64_t> global_counts;
+        std::vector<double> global_sums;
+
+        if (rank == 0) {
+            global_counts.resize(static_cast<std::size_t>(bin_count));
+            global_sums.resize(static_cast<std::size_t>(bin_count));
+        }
+
+        std::uint64_t dummy_count = 0;
+        double dummy_sum = 0.0;
+
+        mpi_check(
+            MPI_Reduce(
+                local_table.counts.data(),
+                rank == 0 ? global_counts.data() : &dummy_count,
+                mpi_bin_count,
+                MPI_UINT64_T,
+                MPI_SUM,
+                0,
+                MPI_COMM_WORLD
+            ),
+            "MPI_Reduce trip counts"
+        );
+
+        mpi_check(
+            MPI_Reduce(
+                local_table.sums.data(),
+                rank == 0 ? global_sums.data() : &dummy_sum,
+                mpi_bin_count,
+                MPI_DOUBLE,
+                MPI_SUM,
+                0,
+                MPI_COMM_WORLD
+            ),
+            "MPI_Reduce distance sums"
+        );
+
+        mpi_check(
+            MPI_Reduce(
+                &local_records,
+                &global_records,
+                1,
+                MPI_UINT64_T,
+                MPI_SUM,
+                0,
+                MPI_COMM_WORLD
+            ),
+            "MPI_Reduce total records"
+        );
+
+        reduction_ms = (MPI_Wtime() - reduction_start) * 1000.0;
+
+        // 6. Only rank 0 writes the combined results.
+        if (rank == 0) {
+            const double writing_start = MPI_Wtime();
+
+            taxi::Results results;
+
+            for (int zone = global_min_zone; zone <= global_max_zone; ++zone) {
+                for (int hour = 0; hour < taxi::kHours; ++hour) {
+                    const std::size_t index =
+                        static_cast<std::size_t>(zone - global_min_zone) *
+                        taxi::kHours +
+                        static_cast<std::size_t>(hour);
+
+                    if (global_counts[index] == 0) {
+                        continue;
+                    }
+
+                    results.emplace(
+                        taxi::Key{zone, hour},
+                        taxi::Aggregate{
+                            global_counts[index],
+                            global_sums[index]
+                        }
+                    );
+                }
+            }
+
+            const std::uint64_t counted_records = std::accumulate(
+                global_counts.begin(),
+                global_counts.end(),
+                std::uint64_t{0}
+            );
+
+            if (counted_records != global_records) {
+                throw std::runtime_error(
+                    "Record count mismatch after MPI reduction"
+                );
+            }
+
+            taxi::write_results(options.output, results);
+
+            group_count = results.size();
+
+            writing_ms = (MPI_Wtime() - writing_start) * 1000.0;
+        }
     }
 
     const double end_to_end_ms =
-        (MPI_Wtime() - total_start) * 1000.0;
+        (MPI_Wtime() - app_start) * 1000.0 + init_ms;
 
     // Report the slowest rank's timing for each stage.
-    const std::array<double, 6> local_times{
+    const std::array<double, 9> local_times{
+        init_ms,
+        open_partition_ms,
         read_ms,
         parse_ms,
+        zone_range_ms,
         aggregation_ms,
         reduction_ms,
         writing_ms,
         end_to_end_ms
     };
 
-    std::array<double, 6> maximum_times{};
+    std::array<double, 9> maximum_times{};
 
     mpi_check(
         MPI_Reduce(
@@ -713,12 +734,15 @@ int run_application(int argc, char** argv, int rank, int process_count) {
         std::cout << "min_zone=" << global_min_zone << '\n';
         std::cout << "max_zone=" << global_max_zone << '\n';
 
-        std::cout << "read_ms=" << maximum_times[0] << '\n';
-        std::cout << "parse_ms=" << maximum_times[1] << '\n';
-        std::cout << "aggregation_ms=" << maximum_times[2] << '\n';
-        std::cout << "reduction_ms=" << maximum_times[3] << '\n';
-        std::cout << "writing_ms=" << maximum_times[4] << '\n';
-        std::cout << "end_to_end_ms=" << maximum_times[5] << '\n';
+        std::cout << "init_ms=" << maximum_times[0] << '\n';
+        std::cout << "open_partition_ms=" << maximum_times[1] << '\n';
+        std::cout << "read_ms=" << maximum_times[2] << '\n';
+        std::cout << "parse_ms=" << maximum_times[3] << '\n';
+        std::cout << "zone_range_ms=" << maximum_times[4] << '\n';
+        std::cout << "aggregation_ms=" << maximum_times[5] << '\n';
+        std::cout << "reduction_ms=" << maximum_times[6] << '\n';
+        std::cout << "writing_ms=" << maximum_times[7] << '\n';
+        std::cout << "end_to_end_ms=" << maximum_times[8] << '\n';
 
         std::cout << "output=" << options.output.string() << '\n';
     }
@@ -729,7 +753,11 @@ int run_application(int argc, char** argv, int rank, int process_count) {
 } // namespace
 
 int main(int argc, char** argv) {
+    const auto init_start = std::chrono::steady_clock::now();
     const int init_status = MPI_Init(&argc, &argv);
+    const double init_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - init_start
+    ).count();
 
     if (init_status != MPI_SUCCESS) {
         std::cerr << "Could not initialize MPI\n";
@@ -750,7 +778,8 @@ int main(int argc, char** argv) {
             argc,
             argv,
             rank,
-            process_count
+            process_count,
+            init_ms
         );
     } catch (const std::exception& e) {
         std::cerr

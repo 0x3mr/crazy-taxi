@@ -8,16 +8,17 @@ memory-hierarchy experiments.
 
 - Dataset and team: [`docs/phase0_proposal.md`](docs/phase0_proposal.md)
 - Phase 1 report: [`report.pdf`](report.pdf) (source in `docs/report/`)
+- Download instructions: [`data/README.md`](data/README.md)
 
 ## Repository layout
 
 | path | contents |
 |---|---|
 | `preprocessing/` | Parquet → CSV cleaning, sample generation |
-| `include/`, `src/` | shared analytics code, `serial`, `openmp`, `cache_test`, `false_sharing` |
+| `include/`, `src/` | shared analytics code, `serial`, `openmp`, `cache_test`, `false_sharing`, `mpi_taxi` |
 | `scripts/` | build wrappers, benchmark runner, summary tables, plots, profiling |
 | `tests/` | synthetic tests, result comparison, PyArrow cross-check |
-| `data/` | Local datasets. Entire directory is ignored by Git. |
+| `data/` | download instructions and a 10k-row sample (full data is not committed) |
 | `results/` | raw timings, summary tables, experiment logs, preprocessing statistics |
 | `plots/` | figures used in the report |
 | `docs/` | Phase 0 proposal and report source |
@@ -26,6 +27,8 @@ memory-hierarchy experiments.
 
 - CMake ≥ 3.20 and a C++20 compiler with OpenMP (GCC 11+ recommended; we used
   MinGW-w64 GCC 13.2 from MSYS2 on Windows and GCC on Linux).
+- MPI (optional for Phase 1; required to build `mpi_taxi` and run `mpi_synthetic`,
+  e.g. Open MPI / MPICH on Linux or MS-MPI on Windows).
 - Python ≥ 3.10 with the packages in `requirements.txt` (PyArrow, matplotlib, markdown).
 
 ```bash
@@ -73,7 +76,7 @@ Rules, applied in order (each dropped row is counted under its first failing rul
 | | records | size |
 |---|---|---|
 | before (12 Parquet files) | 48,722,602 | 829,973,299 B compressed, 1.29 GB uncompressed |
-| after (CSV) | 47,319,644 | 1,025,364,071 B (977.86 MiB) |
+| after (CSV) | 47,316,745 | 536,349,586 B |
 | 100 MB sample | 9,250,534 | 104,857,584 B |
 | 250 MB sample | 23,126,336 | 262,144,884 B |
 
@@ -163,9 +166,13 @@ Build:
 
 Run with four processes:
 
-    mpirun --oversubscribe -np 4 ./build/mpi_taxi \
+    mpirun -np 4 ./build/mpi_taxi \
         --input data/processed/taxi_2025_clean.csv \
         --output results/mpi.csv
+
+(On Open MPI when running more ranks than physical cores, add `--oversubscribe`. On MS-MPI, use `mpiexec -n 4`.)
+
+`mpi_taxi` prints `init_ms`, `open_partition_ms`, `read_ms`, `parse_ms`, `zone_range_ms`, `aggregation_ms`, `reduction_ms`, `writing_ms`, and `end_to_end_ms` (use `--verbose` to log per-rank byte ranges).
 
 Run the automated MPI tests:
 

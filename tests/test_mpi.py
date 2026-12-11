@@ -141,6 +141,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mpi", required=True)
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--openmp", default=None)
     parser.add_argument("--mpiexec", required=True)
     parser.add_argument("--numproc-flag", default="-n")
     args = parser.parse_args()
@@ -183,7 +184,7 @@ def main():
             "--output", str(serial_output)
         ], "Sequential reference for uneven dataset")
 
-        for processes in (1, 2, 4):
+        for processes in (1, 2, 4, 8):
             mpi_output = workdir / f"mpi_{processes}.csv"
 
             run_mpi(
@@ -195,6 +196,45 @@ def main():
             )
 
             compare_results(serial_output, mpi_output)
+
+        if args.openmp and Path(args.openmp).exists():
+            openmp_output = workdir / "openmp.csv"
+            run([
+                args.openmp,
+                "--input", str(uneven_input),
+                "--output", str(openmp_output),
+                "--threads", "4"
+            ], "OpenMP reference for uneven dataset")
+            compare_results(openmp_output, workdir / "mpi_4.csv")
+
+        # Test header-only (0 data rows) CSV.
+        empty_input = workdir / "empty.csv"
+        create_input(empty_input, [])
+        empty_serial = workdir / "empty_serial.csv"
+        empty_mpi = workdir / "empty_mpi.csv"
+        run([
+            args.serial,
+            "--input", str(empty_input),
+            "--output", str(empty_serial)
+        ], "Sequential reference for empty dataset")
+        run_mpi(args, empty_input, empty_mpi, 2, oversubscribe)
+        compare_results(empty_serial, empty_mpi)
+
+        # Test malformed CSV input fails cleanly with non-zero exit code.
+        bad_input = workdir / "bad.csv"
+        bad_input.write_text(HEADER + "\n1,2,not_a_number\n", encoding="utf-8")
+        bad_cmd = [args.mpiexec]
+        if oversubscribe:
+            bad_cmd.append("--oversubscribe")
+        bad_cmd.extend([
+            args.numproc_flag, "2",
+            args.mpi, "--input", str(bad_input),
+            "--output", str(workdir / "bad_out.csv")
+        ])
+        bad_res = subprocess.run(bad_cmd, capture_output=True, text=True, timeout=30)
+        if bad_res.returncode == 0:
+            raise AssertionError("Malformed CSV unexpectedly succeeded under MPI")
+        print("PASS: malformed CSV rejected with non-zero exit code")
 
         # Test fewer records than MPI processes.
         # This exercises ranks with empty partitions.
