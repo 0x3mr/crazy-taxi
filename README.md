@@ -181,3 +181,14 @@ Run the automated MPI tests:
 The MPI program supports multiple processes on one computer. Multi-node execution can be configured separately.
 
 Phase 2 report: [`docs/phase2_report.md`](docs/phase2_report.md) (diagram, scaling, communication analysis); video script: [`docs/phase2_video_script.md`](docs/phase2_video_script.md).
+
+### C++ thread pool (fourth programming model)
+
+    ./build/thread_pool --input data/processed/taxi_2025_clean.csv --output results/thread_pool.csv --threads 8
+
+Checked against serial by CTest `thread_pool_sample` (1, 2, 4, 8 threads).
+
+### Phase 2 deliverables
+
+- Report: [`docs/phase2_report.pdf`](docs/phase2_report.pdf) (source `docs/phase2_report.md`; diagram from `scripts/plot_phase2_diagram.py`)
+- Demo video: [`phase2_demo.mp4`](phase2_demo.mp4) (regenerate with `python scripts/make_phase2_video.py`, Windows TTS + `imageio-ffmpeg`)
