@@ -39,6 +39,10 @@ add_executable(serial src/serial.cpp)
 target_link_libraries(serial PRIVATE taxi_analytics)
 add_executable(openmp src/openmp.cpp)
 target_link_libraries(openmp PRIVATE taxi_analytics)
+add_executable(thread_pool src/thread_pool.cpp)
+target_link_libraries(thread_pool PRIVATE taxi_analytics)
+find_package(Threads REQUIRED)
+target_link_libraries(thread_pool PRIVATE Threads::Threads)
 add_executable(cache_test src/cache_test.cpp)
 target_link_libraries(cache_test PRIVATE taxi_analytics)
 
@@ -69,6 +73,9 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
     --serial $<TARGET_FILE:serial> --openmp $<TARGET_FILE:openmp> --cache $<TARGET_FILE:cache_test>
     --openmp-enabled $<BOOL:${OpenMP_CXX_FOUND}>)
   add_test(NAME results_validation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_results.py --self-test)
+  add_test(NAME thread_pool_sample COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_thread_pool.py
+    --serial $<TARGET_FILE:serial> --thread-pool $<TARGET_FILE:thread_pool>
+    --input ${CMAKE_CURRENT_SOURCE_DIR}/data/sample/taxi_sample_10k.csv --workdir ${CMAKE_CURRENT_BINARY_DIR})
   add_test(NAME preprocessing_synthetic COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_preprocessing.py)
   add_test(NAME benchmark_smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark.py
     --smoke --serial $<TARGET_FILE:serial> --openmp $<TARGET_FILE:openmp> --output ${CMAKE_CURRENT_BINARY_DIR}/smoke_timings.csv)
