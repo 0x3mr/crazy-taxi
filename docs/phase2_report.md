@@ -56,6 +56,19 @@ compares every group against the serial output. `tests/validate_results.py`
 checks the full-dataset warm-up run of each configuration against the serial
 reference.
 
+We also checked the build on a separate machine: a clean Linux cloud container
+(Ubuntu 24.04, Open MPI 4.1.6, 4 cores). All 6 CTest tests passed:
+`analytics_synthetic`, `results_validation`, `thread_pool_sample`,
+`preprocessing_synthetic`, `benchmark_smoke` and `mpi_synthetic`.
+`mpi_synthetic` matched serial and OpenMP at 1, 2, 4 and 8 ranks. The empty,
+malformed and tiny-input cases also passed. In that container, 8 ranks ran on
+4 cores using `--oversubscribe`.
+
+`scripts/run_mpi.sh` runs the correctness check at 1, 2, 4 and 8 ranks,
+optionally with a hostfile. It was run on the 10k sample in a single container
+and with a localhost hostfile. The smoke benchmarks produced the expected
+outputs: 7 timing rows, 13 ping-pong rows, 3 summaries and 9 plots.
+
 ## 3. Experimental setup
 
 Intel Core i7-7700HQ (4 cores / 8 threads, 6 MiB L3), 15 GiB RAM, Linux, GCC
@@ -217,3 +230,6 @@ contention dominate.
 
 See `README.md` (Phase 2 section) and `docs/phase2_performance.md` for the
 exact `cmake`, `mpirun`, benchmark, summary and plot commands.
+`scripts/run_mpi.sh [input] [hostfile]` runs `mpi_taxi` at 1, 2, 4 and 8 ranks
+and checks each output against serial. `hostfile.example` shows the
+hostfile format for a multi-node run.
