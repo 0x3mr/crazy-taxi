@@ -1,5 +1,6 @@
 #include <mpi.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -192,6 +193,7 @@ int main(int argc, char** argv) {
                 (MPI_Wtime() - comp_start) * 1000.0 / static_cast<double>(iterations);
 
             // 3. Blocking communication + computation
+            std::fill(recv_buf.begin(), recv_buf.begin() + bytes, '\0');
             MPI_Barrier(MPI_COMM_WORLD);
             const double block_start = MPI_Wtime();
             for (int i = 0; i < iterations; ++i) {
@@ -202,6 +204,7 @@ int main(int argc, char** argv) {
             verify_buffer(recv_buf, bytes, expected_val);
 
             // 4. Non-blocking MPI_Isend/MPI_Irecv overlapped with computation
+            std::fill(recv_buf.begin(), recv_buf.begin() + bytes, '\0');
             MPI_Barrier(MPI_COMM_WORLD);
             const double nonblock_start = MPI_Wtime();
             for (int i = 0; i < iterations; ++i) {
