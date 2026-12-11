@@ -8,7 +8,6 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -29,6 +28,18 @@ int parse_positive_int(const std::string& value, bool allow_zero) {
         throw std::runtime_error("invalid integer argument: " + value);
     }
     return static_cast<int>(n);
+}
+
+double median_of(std::vector<double> values) {
+    if (values.empty()) {
+        throw std::runtime_error("cannot compute median of empty sample vector");
+    }
+    std::sort(values.begin(), values.end());
+    const std::size_t mid = values.size() / 2;
+    if (values.size() % 2 == 1) {
+        return values[mid];
+    }
+    return 0.5 * (values[mid - 1] + values[mid]);
 }
 
 // Deterministic CPU-bound computation independent of the MPI communication
@@ -55,26 +66,26 @@ void verify_buffer(const std::vector<char>& recv_buf, int bytes, char expected) 
     }
 }
 
-void run_blocking_step(
+void exchange_blocking(
     int rank,
     const std::vector<char>& send_buf,
     std::vector<char>& recv_buf,
-    int bytes,
-    int compute_iters,
-    volatile double& sink
+    int bytes
 ) {
     const int peer = 1 - rank;
-    if (rank == 0) {
-        MPI_Send(send_buf.data(), bytes, MPI_BYTE, peer, 0, MPI_COMM_WORLD);
-        MPI_Recv(recv_buf.data(), bytes, MPI_BYTE, peer, 1, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-    } else {
-        MPI_Recv(recv_buf.data(), bytes, MPI_BYTE, peer, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-        MPI_Send(send_buf.data(), bytes, MPI_BYTE, peer, 1, MPI_COMM_WORLD);
-    }
-    sink = independent_compute(compute_iters);
+    const int send_tag = (rank == 0) ? 0 : 1;
+    const int recv_tag = (rank == 0) ? 1 : 0;
+
+    // Symmetric bidirectional exchange avoids half-duplex serialization skew
+    // between rank 0 and rank 1 when paired with computation.
+    MPI_Sendrecv(
+        send_buf.data(), bytes, MPI_BYTE, peer, send_tag,
+        recv_buf.data(), bytes, MPI_BYTE, peer, recv_tag,
+        MPI_COMM_WORLD, MPI_STATUS_IGNORE
+    );
 }
 
-void run_nonblocking_step(
+void exchange_nonblocking_with_compute(
     int rank,
     const std::vector<char>& send_buf,
     std::vector<char>& recv_buf,
@@ -96,6 +107,23 @@ void run_nonblocking_step(
     MPI_Waitall(2, requests, MPI_STATUSES_IGNORE);
 }
 
+template <typename Fn>
+double measure_sample_ms(int iterations, Fn&& fn) {
+    // Synchronize both ranks before the timed interval; keep barriers outside.
+    MPI_Barrier(MPI_COMM_WORLD);
+    const double start = MPI_Wtime();
+    for (int i = 0; i < iterations; ++i) {
+        fn();
+    }
+    const double local_ms =
+        (MPI_Wtime() - start) * 1000.0 / static_cast<double>(iterations);
+    MPI_Barrier(MPI_COMM_WORLD);
+
+    double max_ms = 0.0;
+    MPI_Allreduce(&local_ms, &max_ms, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    return max_ms;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -110,16 +138,18 @@ int main(int argc, char** argv) {
 
     try {
         int warmup = 20;
-        int iterations = 200;
+        int samples = 9;
+        int iterations = 100;
         int compute_iters = 500000;
-        std::filesystem::path output = "results/phase2/overlap.csv";
+        std::filesystem::path output = "results/phase2/overlap_study.csv";
 
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--help") {
                 if (rank == 0) {
-                    std::cout << "mpi_overlap [--warmup N] [--iterations N] "
-                                 "[--compute-iters N] [--output PATH]\n";
+                    std::cout << "mpi_overlap [--warmup N] [--samples N] "
+                                 "[--iterations N] [--compute-iters N] "
+                                 "[--output PATH]\n";
                 }
                 MPI_Finalize();
                 return 0;
@@ -130,6 +160,8 @@ int main(int argc, char** argv) {
             const std::string value = argv[++i];
             if (arg == "--warmup") {
                 warmup = parse_positive_int(value, true);
+            } else if (arg == "--samples") {
+                samples = parse_positive_int(value, false);
             } else if (arg == "--iterations") {
                 iterations = parse_positive_int(value, false);
             } else if (arg == "--compute-iters") {
@@ -160,74 +192,103 @@ int main(int argc, char** argv) {
             if (!csv) {
                 throw std::runtime_error("cannot open output: " + output.string());
             }
-            csv << "message_bytes,iterations,compute_iters,comm_only_ms,"
-                   "compute_only_ms,blocking_total_ms,nonblocking_total_ms,"
-                   "hidden_comm_ms,overlap_efficiency_pct\n"
+            csv << "message_bytes,samples,iterations,compute_iters,"
+                   "comm_only_ms,compute_only_ms,blocking_total_ms,"
+                   "nonblocking_total_ms,blocking_overhead_ms,max_hideable_ms,"
+                   "hidden_comm_ms,blocking_vs_nonblocking_ms,"
+                   "overlap_efficiency_pct,exceeds_theoretical_limit\n"
                 << std::setprecision(9);
         }
 
         for (const int bytes : kMessageSizes) {
-            // Warm-up both paths
+            // Warm-up both communication and computation paths.
             MPI_Barrier(MPI_COMM_WORLD);
             for (int i = 0; i < warmup; ++i) {
-                run_blocking_step(rank, send_buf, recv_buf, bytes, compute_iters, sink);
-                run_nonblocking_step(rank, send_buf, recv_buf, bytes, compute_iters, sink);
-            }
-
-            // 1. Communication-only baseline (blocking)
-            MPI_Barrier(MPI_COMM_WORLD);
-            const double comm_start = MPI_Wtime();
-            for (int i = 0; i < iterations; ++i) {
-                run_blocking_step(rank, send_buf, recv_buf, bytes, 0, sink);
-            }
-            const double comm_only_ms =
-                (MPI_Wtime() - comm_start) * 1000.0 / static_cast<double>(iterations);
-
-            // 2. Computation-only baseline
-            MPI_Barrier(MPI_COMM_WORLD);
-            const double comp_start = MPI_Wtime();
-            for (int i = 0; i < iterations; ++i) {
+                exchange_blocking(rank, send_buf, recv_buf, bytes);
                 sink = independent_compute(compute_iters);
+                exchange_nonblocking_with_compute(
+                    rank, send_buf, recv_buf, bytes, compute_iters, sink
+                );
             }
-            const double compute_only_ms =
-                (MPI_Wtime() - comp_start) * 1000.0 / static_cast<double>(iterations);
 
-            // 3. Blocking communication + computation
-            std::fill(recv_buf.begin(), recv_buf.begin() + bytes, '\0');
-            MPI_Barrier(MPI_COMM_WORLD);
-            const double block_start = MPI_Wtime();
-            for (int i = 0; i < iterations; ++i) {
-                run_blocking_step(rank, send_buf, recv_buf, bytes, compute_iters, sink);
+            std::vector<double> comm_samples;
+            std::vector<double> comp_samples;
+            std::vector<double> block_samples;
+            std::vector<double> nonblock_samples;
+            comm_samples.reserve(static_cast<std::size_t>(samples));
+            comp_samples.reserve(static_cast<std::size_t>(samples));
+            block_samples.reserve(static_cast<std::size_t>(samples));
+            nonblock_samples.reserve(static_cast<std::size_t>(samples));
+
+            // Interleave the four measurements per sample so VM scheduling
+            // noise affects all modes symmetrically, then take medians.
+            for (int s = 0; s < samples; ++s) {
+                // 1. Communication-only baseline (blocking)
+                std::fill(recv_buf.begin(), recv_buf.begin() + bytes, '\0');
+                comm_samples.push_back(measure_sample_ms(iterations, [&]() {
+                    exchange_blocking(rank, send_buf, recv_buf, bytes);
+                }));
+                verify_buffer(recv_buf, bytes, expected_val);
+
+                // 2. Computation-only baseline
+                comp_samples.push_back(measure_sample_ms(iterations, [&]() {
+                    sink = independent_compute(compute_iters);
+                }));
+
+                // 3. Blocking communication + computation
+                std::fill(recv_buf.begin(), recv_buf.begin() + bytes, '\0');
+                block_samples.push_back(measure_sample_ms(iterations, [&]() {
+                    exchange_blocking(rank, send_buf, recv_buf, bytes);
+                    sink = independent_compute(compute_iters);
+                }));
+                verify_buffer(recv_buf, bytes, expected_val);
+
+                // 4. Non-blocking MPI_Isend/MPI_Irecv overlapped with computation
+                std::fill(recv_buf.begin(), recv_buf.begin() + bytes, '\0');
+                nonblock_samples.push_back(measure_sample_ms(iterations, [&]() {
+                    exchange_nonblocking_with_compute(
+                        rank, send_buf, recv_buf, bytes, compute_iters, sink
+                    );
+                }));
+                verify_buffer(recv_buf, bytes, expected_val);
             }
-            const double blocking_total_ms =
-                (MPI_Wtime() - block_start) * 1000.0 / static_cast<double>(iterations);
-            verify_buffer(recv_buf, bytes, expected_val);
-
-            // 4. Non-blocking MPI_Isend/MPI_Irecv overlapped with computation
-            std::fill(recv_buf.begin(), recv_buf.begin() + bytes, '\0');
-            MPI_Barrier(MPI_COMM_WORLD);
-            const double nonblock_start = MPI_Wtime();
-            for (int i = 0; i < iterations; ++i) {
-                run_nonblocking_step(rank, send_buf, recv_buf, bytes, compute_iters, sink);
-            }
-            const double nonblocking_total_ms =
-                (MPI_Wtime() - nonblock_start) * 1000.0 / static_cast<double>(iterations);
-            verify_buffer(recv_buf, bytes, expected_val);
-
-            const double local_times[4]{
-                comm_only_ms, compute_only_ms, blocking_total_ms, nonblocking_total_ms
-            };
-            double max_times[4]{};
-            MPI_Reduce(local_times, max_times, 4, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
 
             if (rank == 0) {
-                const double hidden_ms = max_times[2] - max_times[3];
-                const double overlap_pct =
-                    (max_times[0] > 0.0) ? (hidden_ms / max_times[0]) * 100.0 : 0.0;
-                csv << bytes << ',' << iterations << ',' << compute_iters << ','
-                    << max_times[0] << ',' << max_times[1] << ','
-                    << max_times[2] << ',' << max_times[3] << ','
-                    << hidden_ms << ',' << overlap_pct << '\n';
+                const double comm_only_ms = median_of(comm_samples);
+                const double compute_only_ms = median_of(comp_samples);
+                const double blocking_total_ms = median_of(block_samples);
+                const double nonblocking_total_ms = median_of(nonblock_samples);
+
+                const double blocking_overhead_ms =
+                    blocking_total_ms - (comm_only_ms + compute_only_ms);
+                const double max_hideable_ms =
+                    std::min(comm_only_ms, compute_only_ms);
+                const double hidden_comm_ms =
+                    (comm_only_ms + compute_only_ms) - nonblocking_total_ms;
+                const double blocking_vs_nonblocking_ms =
+                    blocking_total_ms - nonblocking_total_ms;
+                const double overlap_efficiency_pct =
+                    (max_hideable_ms > 0.0)
+                        ? (hidden_comm_ms / max_hideable_ms) * 100.0
+                        : 0.0;
+                const int exceeds_theoretical_limit =
+                    (hidden_comm_ms > max_hideable_ms) ? 1 : 0;
+
+                if (exceeds_theoretical_limit) {
+                    std::cerr << "WARNING: bytes=" << bytes
+                              << " hidden_comm_ms (" << hidden_comm_ms
+                              << ") exceeds max_hideable_ms (" << max_hideable_ms
+                              << ") — likely measurement/scheduling noise\n";
+                }
+
+                csv << bytes << ',' << samples << ',' << iterations << ','
+                    << compute_iters << ',' << comm_only_ms << ','
+                    << compute_only_ms << ',' << blocking_total_ms << ','
+                    << nonblocking_total_ms << ',' << blocking_overhead_ms << ','
+                    << max_hideable_ms << ',' << hidden_comm_ms << ','
+                    << blocking_vs_nonblocking_ms << ','
+                    << overlap_efficiency_pct << ','
+                    << exceeds_theoretical_limit << '\n';
                 csv.flush();
             }
         }
