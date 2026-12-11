@@ -179,3 +179,5 @@ Run the automated MPI tests:
     ctest --test-dir build --output-on-failure
 
 The MPI program supports multiple processes on one computer. Multi-node execution can be configured separately.
+
+Phase 2 report: [`docs/phase2_report.md`](docs/phase2_report.md) (diagram, scaling, communication analysis); video script: [`docs/phase2_video_script.md`](docs/phase2_video_script.md).
