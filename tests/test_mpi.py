@@ -3,6 +3,7 @@
 import argparse
 import csv
 import math
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -24,7 +25,8 @@ def run(command, description):
     if result.returncode != 0:
         print(result.stdout)
         print(result.stderr)
-        raise RuntimeError(f"{description} failed")
+        detail = (result.stdout or "") + (result.stderr or "")
+        raise RuntimeError(f"{description} failed\n{detail}".strip())
 
     if result.stdout:
         print(result.stdout)
@@ -112,13 +114,47 @@ def compare_results(reference, candidate):
     )
 
 
-def run_mpi(
-    args,
-    input_path,
-    output_path,
-    process_count,
-    oversubscribe
-):
+def resolve_executable(executable):
+    if Path(executable).exists():
+        return executable
+
+    resolved = shutil.which(executable)
+    if resolved:
+        return resolved
+
+    raise SystemExit(f"Required executable not found: {executable}")
+
+
+def detect_open_mpi(mpiexec):
+    name = Path(mpiexec).name.lower()
+    if "openmpi" in name:
+        return True
+
+    try:
+        version = subprocess.run(
+            [mpiexec, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+    version_text = (version.stdout or "") + (version.stderr or "")
+    lowered = version_text.lower()
+    return "open mpi" in lowered or "open-mpi" in lowered or "prrte" in lowered
+
+
+def is_slot_allocation_error(output):
+    lowered = output.lower()
+    return (
+        "not enough slots" in lowered
+        or "slots available" in lowered
+        or "--oversubscribe" in lowered
+    )
+
+
+def build_mpi_command(args, input_path, output_path, process_count, oversubscribe):
     command = [args.mpiexec]
 
     if oversubscribe:
@@ -134,30 +170,95 @@ def run_mpi(
         str(output_path)
     ])
 
-    run(command, f"MPI with {process_count} processes")
+    return command
+
+
+def run_mpi(
+    args,
+    input_path,
+    output_path,
+    process_count,
+    oversubscribe
+):
+    command = build_mpi_command(
+        args,
+        input_path,
+        output_path,
+        process_count,
+        oversubscribe
+    )
+
+    try:
+        run(command, f"MPI with {process_count} processes")
+        return oversubscribe
+    except RuntimeError as exc:
+        if oversubscribe or not is_slot_allocation_error(str(exc)):
+            raise
+
+        # Retry with --oversubscribe if the launcher failed on slot allocation.
+        retry_cmd = build_mpi_command(
+            args,
+            input_path,
+            output_path,
+            process_count,
+            True
+        )
+        run(retry_cmd, f"MPI with {process_count} processes (--oversubscribe)")
+        return True
+
+
+def self_test():
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory(prefix="crazy-taxi-mpi-selftest-") as temp:
+        existing = Path(temp) / "fake_mpi"
+        existing.write_text("", encoding="utf-8")
+        assert resolve_executable(str(existing)) == str(existing)
+
+    with mock.patch("shutil.which", return_value="/usr/bin/mpirun"):
+        assert resolve_executable("mpirun") == "/usr/bin/mpirun"
+
+    with mock.patch("subprocess.run", side_effect=OSError("no --version")):
+        assert detect_open_mpi("mpirun") is False
+        assert detect_open_mpi("/usr/bin/mpirun.openmpi") is True
+
+    fake_args = argparse.Namespace(
+        mpi="mpi_taxi",
+        mpiexec="mpirun",
+        numproc_flag="-np"
+    )
+    with mock.patch("tests.test_mpi.run" if __name__ == "tests.test_mpi" else f"{__name__}.run") as mocked_run:
+        mocked_run.side_effect = [RuntimeError("not enough slots"), None]
+        updated = run_mpi(fake_args, Path("in.csv"), Path("out.csv"), 4, False)
+        assert updated is True
+        assert mocked_run.call_count == 2
+        assert "--oversubscribe" in mocked_run.call_args_list[1].args[0]
+
+    print("MPI test harness self-test passed")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mpi", required=True)
-    parser.add_argument("--serial", required=True)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--mpi")
+    parser.add_argument("--serial")
     parser.add_argument("--openmp", default=None)
-    parser.add_argument("--mpiexec", required=True)
+    parser.add_argument("--mpiexec")
     parser.add_argument("--numproc-flag", default="-n")
     args = parser.parse_args()
 
-    for executable in (args.mpi, args.serial, args.mpiexec):
-        if not Path(executable).exists():
-            raise SystemExit(f"Required executable not found: {executable}")
+    if args.self_test:
+        self_test()
+        return
 
-    version = subprocess.run(
-        [args.mpiexec, "--version"],
-        capture_output=True,
-        text=True
-    )
+    if not args.mpi or not args.serial or not args.mpiexec:
+        parser.error("--mpi, --serial, and --mpiexec are required unless --self-test is set")
 
-    version_text = version.stdout + version.stderr
-    oversubscribe = "Open MPI" in version_text
+    args.mpi = resolve_executable(args.mpi)
+    args.serial = resolve_executable(args.serial)
+    args.mpiexec = resolve_executable(args.mpiexec)
+
+    oversubscribe = detect_open_mpi(args.mpiexec)
 
     with tempfile.TemporaryDirectory(prefix="crazy-taxi-mpi-") as temp:
         workdir = Path(temp)
@@ -187,7 +288,7 @@ def main():
         for processes in (1, 2, 4, 8):
             mpi_output = workdir / f"mpi_{processes}.csv"
 
-            run_mpi(
+            oversubscribe = run_mpi(
                 args,
                 uneven_input,
                 mpi_output,
@@ -217,21 +318,30 @@ def main():
             "--input", str(empty_input),
             "--output", str(empty_serial)
         ], "Sequential reference for empty dataset")
-        run_mpi(args, empty_input, empty_mpi, 2, oversubscribe)
+        oversubscribe = run_mpi(args, empty_input, empty_mpi, 2, oversubscribe)
         compare_results(empty_serial, empty_mpi)
 
         # Test malformed CSV input fails cleanly with non-zero exit code.
         bad_input = workdir / "bad.csv"
         bad_input.write_text(HEADER + "\n1,2,not_a_number\n", encoding="utf-8")
-        bad_cmd = [args.mpiexec]
-        if oversubscribe:
-            bad_cmd.append("--oversubscribe")
-        bad_cmd.extend([
-            args.numproc_flag, "2",
-            args.mpi, "--input", str(bad_input),
-            "--output", str(workdir / "bad_out.csv")
-        ])
+        bad_cmd = build_mpi_command(
+            args,
+            bad_input,
+            workdir / "bad_out.csv",
+            2,
+            oversubscribe
+        )
         bad_res = subprocess.run(bad_cmd, capture_output=True, text=True, timeout=30)
+        if not oversubscribe and is_slot_allocation_error((bad_res.stdout or "") + (bad_res.stderr or "")):
+            oversubscribe = True
+            bad_cmd = build_mpi_command(
+                args,
+                bad_input,
+                workdir / "bad_out.csv",
+                2,
+                oversubscribe
+            )
+            bad_res = subprocess.run(bad_cmd, capture_output=True, text=True, timeout=30)
         if bad_res.returncode == 0:
             raise AssertionError("Malformed CSV unexpectedly succeeded under MPI")
         print("PASS: malformed CSV rejected with non-zero exit code")
@@ -262,7 +372,7 @@ def main():
 
         tiny_mpi = workdir / "tiny_mpi.csv"
 
-        run_mpi(
+        oversubscribe = run_mpi(
             args,
             tiny_input,
             tiny_mpi,

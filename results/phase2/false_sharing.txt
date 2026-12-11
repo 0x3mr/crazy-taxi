@@ -1,0 +1,4 @@
+threads=1 elements=20000000 long_trips=15980000 adjacent_ms=25.1027 padded_ms=23.5962 private_ms=10.9713
+threads=2 elements=20000000 long_trips=15980000 adjacent_ms=14.5858 padded_ms=13.3401 private_ms=8.61595
+threads=4 elements=20000000 long_trips=15980000 adjacent_ms=16.6889 padded_ms=12.9036 private_ms=7.96094
+threads=8 elements=20000000 long_trips=15980000 adjacent_ms=14.4337 padded_ms=12.0909 private_ms=7.83689
