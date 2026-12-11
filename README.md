@@ -15,7 +15,7 @@ memory-hierarchy experiments.
 | path | contents |
 |---|---|
 | `preprocessing/` | Parquet → CSV cleaning, sample generation |
-| `include/`, `src/` | shared analytics code, `serial`, `openmp`, `cache_test`, `false_sharing` |
+| `include/`, `src/` | shared analytics code, `serial`, `openmp`, `cache_test`, `false_sharing`, `mpi_taxi` |
 | `scripts/` | build wrappers, benchmark runner, summary tables, plots, profiling |
 | `tests/` | synthetic tests, result comparison, PyArrow cross-check |
 | `data/` | download instructions and a 10k-row sample (full data is not committed) |
@@ -27,6 +27,8 @@ memory-hierarchy experiments.
 
 - CMake ≥ 3.20 and a C++20 compiler with OpenMP (GCC 11+ recommended; we used
   MinGW-w64 GCC 13.2 from MSYS2 on Windows and GCC on Linux).
+- MPI (optional for Phase 1; required to build `mpi_taxi` and run `mpi_synthetic`,
+  e.g. Open MPI / MPICH on Linux or MS-MPI on Windows).
 - Python ≥ 3.10 with the packages in `requirements.txt` (PyArrow, matplotlib, markdown).
 
 ```bash
@@ -150,3 +152,30 @@ gprof build-gprof/serial gmon.out > results/profiling/gprof_serial.txt
 On Linux, hardware counters can be collected with
 `perf stat -e cycles,instructions,cache-references,cache-misses ./build/cache_test --input ... --stride 1`
 (repeat for other strides).
+
+## Phase 2: MPI
+
+Phase 2 adds distributed processing using MPI.
+
+Each process reads a separate, newline-aligned portion of the cleaned taxi CSV. The processes aggregate their local records, then combine trip counts and distance totals using MPI.
+
+Build:
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --parallel
+
+Run with four processes:
+
+    mpirun -np 4 ./build/mpi_taxi \
+        --input data/processed/taxi_2025_clean.csv \
+        --output results/mpi.csv
+
+(On Open MPI when running more ranks than physical cores, add `--oversubscribe`. On MS-MPI, use `mpiexec -n 4`.)
+
+`mpi_taxi` prints `init_ms`, `open_partition_ms`, `read_ms`, `parse_ms`, `zone_range_ms`, `aggregation_ms`, `reduction_ms`, `writing_ms`, and `end_to_end_ms` (use `--verbose` to log per-rank byte ranges).
+
+Run the automated MPI tests:
+
+    ctest --test-dir build --output-on-failure
+
+The MPI program supports multiple processes on one computer. Multi-node execution can be configured separately.
