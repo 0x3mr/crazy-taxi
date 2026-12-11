@@ -6,8 +6,9 @@ Run from the repository root on `phase2/performance-analysis`. Use the existing 
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target mpi_pingpong
+cmake --build build --target mpi_pingpong mpi_overlap
 mpirun --map-by core --bind-to core -np 2 build/mpi_pingpong --warmup 2 --iterations 5 --output results/phase2/smoke/pingpong.csv
+mpirun --map-by core --bind-to core -np 2 build/mpi_overlap --warmup 2 --iterations 10 --output results/phase2/smoke/overlap.csv
 .venv/bin/python scripts/benchmark_mpi.py --smoke
 .venv/bin/python scripts/summarize_mpi.py --smoke
 .venv/bin/python scripts/plot_mpi_results.py --smoke
