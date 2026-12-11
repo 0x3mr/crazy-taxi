@@ -20,3 +20,6 @@ venv/
 Thumbs.db
 *.tmp
 *.swp
+
+/hostfile
+/results/phase2/runs/
