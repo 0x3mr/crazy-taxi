@@ -52,7 +52,7 @@ def main():
     import markdown
 
     body = markdown.markdown(a.input.read_text(encoding='utf-8'), extensions=['tables', 'fenced_code', 'md_in_html'])
-    html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>Crazy Taxi – Phase 1</title><style>{CSS}</style></head><body>{body}</body></html>'
+    html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>Crazy Taxi – {a.input.stem}</title><style>{CSS}</style></head><body>{body}</body></html>'
     with tempfile.TemporaryDirectory() as tmp:
         # keep relative image paths working by writing next to the markdown file
         page = a.input.parent / '_report.html'
