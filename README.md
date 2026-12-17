@@ -1,12 +1,10 @@
 # Crazy Taxi
 
-SW 401 course project. Crazy Taxi processes the NYC Yellow Taxi Trip Records for
-January–December 2025 (48.7 M trips). For every pickup zone and pickup hour it
-reports the trip count, total distance and average distance. Phase 1 contains
-the preprocessing, a C++ serial baseline, an OpenMP version and the
-memory-hierarchy experiments.
+Crazy Taxi aggregates 2025 NYC TLC yellow taxi trips by pickup zone and local
+hour. It reports trip counts, total miles and mean distance for each group.
+The C++ versions use sequential processing, OpenMP, a thread pool and MPI.
+[Hadoop Streaming support](phase3/README.md) is in development.
 
-- Dataset and team: [`docs/phase0_proposal.md`](docs/phase0_proposal.md)
 - Phase 1 report: [`report.pdf`](report.pdf) (source in `docs/report/`)
 - Download instructions: [`data/README.md`](data/README.md)
 
@@ -21,6 +19,7 @@ memory-hierarchy experiments.
 | `data/` | download instructions and a 10k-row sample (full data is not committed) |
 | `results/` | raw timings, summary tables, experiment logs, preprocessing statistics |
 | `plots/` | figures used in the report |
+| `phase3/` | Streaming build targets and experiment interfaces |
 | `docs/` | Phase 0 proposal and report source |
 
 ## Requirements
@@ -43,6 +42,7 @@ python -m pip install -r requirements.txt
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
+bash phase3/check.sh  # Linux
 ```
 
 On Windows with MSYS2, add `-G Ninja -DCMAKE_CXX_COMPILER=g++` (or use

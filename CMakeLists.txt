@@ -99,3 +99,5 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   endif()
 
 endif()
+
+add_subdirectory(phase3)
