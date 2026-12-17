@@ -66,6 +66,7 @@ int aggregate(const char* program, Emit emit) {
 }
 }  // namespace
 
+#ifndef TAXI_COMBINER
 int main() {
     std::cout << std::fixed << std::setprecision(10);
     return aggregate("reducer", [](const std::string& key, const taxi::Aggregate& group) {
@@ -73,3 +74,4 @@ int main() {
                   << group.average_distance() << '\n';
     });
 }
+#endif
