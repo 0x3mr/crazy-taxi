@@ -1,0 +1,66 @@
+# Disposable Hadoop test cluster: separate HDFS and YARN masters, a JobHistory
+# server, three workers that each run a DataNode and a NodeManager, and a
+# client container with the repository mounted read-only at /repo.
+# Start from the repository root:
+#   docker compose -f phase3/cluster/compose.yaml up -d
+# Stop and delete everything (HDFS contents included):
+#   docker compose -f phase3/cluster/compose.yaml down
+# Web UIs are bound to localhost only: NameNode :9870, ResourceManager :8088,
+# JobHistory :19888.
+name: crazy-taxi
+
+x-hadoop: &hadoop
+  image: ${HADOOP_IMAGE:-apache/hadoop:3.4.1}
+  env_file: ./hadoop.env
+  restart: "no"
+
+x-worker: &worker
+  <<: *hadoop
+  # One container per worker host, so stopping the container takes away both
+  # its storage (DataNode) and its compute (NodeManager), as a host loss would.
+  command:
+    - bash
+    - -c
+    - hdfs datanode > /tmp/datanode.log 2>&1 & exec yarn nodemanager
+  depends_on: [namenode, resourcemanager]
+
+services:
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    command: [hdfs, namenode]
+    environment:
+      ENSURE_NAMENODE_DIR: /tmp/hadoop/dfs/name
+    ports: ["127.0.0.1:9870:9870"]
+
+  resourcemanager:
+    <<: *hadoop
+    hostname: resourcemanager
+    command: [yarn, resourcemanager]
+    ports: ["127.0.0.1:8088:8088"]
+
+  historyserver:
+    <<: *hadoop
+    hostname: historyserver
+    command: [mapred, historyserver]
+    ports: ["127.0.0.1:19888:19888"]
+    depends_on: [namenode]
+
+  worker1:
+    <<: *worker
+    hostname: worker1
+  worker2:
+    <<: *worker
+    hostname: worker2
+  worker3:
+    <<: *worker
+    hostname: worker3
+
+  client:
+    <<: *hadoop
+    hostname: client
+    command: [sleep, infinity]
+    working_dir: /repo
+    volumes:
+      - ../..:/repo:ro
+    depends_on: [namenode, resourcemanager]
