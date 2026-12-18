@@ -3,8 +3,15 @@
 Build from the repository root using the main CMake instructions on Linux.
 Run `bash phase3/check.sh` for a local executable and reference check.
 An optional argument supplies a normalized 10k result CSV for validation.
-The stream programs and experiment scripts are scaffolds and exit with status 2
-until implemented. Run scripts with Bash from the repository root.
+`core/`, `cluster/`, and `extension/` are implemented; `bench/compare.sh`
+remains a scaffold until completed. Run scripts with Bash from the repository root.
+
+## Components and reproduction order
+
+1. **Core Streaming pipeline** — [`phase3/core/README.md`](core/README.md): build `mapper`, `reducer`, `combiner`, run `bash phase3/core/local.sh` and `bash phase3/core/test.sh`.
+2. **Hadoop cluster & fault tolerance** — [`phase3/cluster/README.md`](cluster/README.md): start the cluster (`compose.yaml` or Hadoop VM), stage inputs with `hdfs.sh`, submit jobs with `submit.sh`, and run `failure.sh`.
+3. **Cross-model benchmarks** — `phase3/bench/compare.sh`: compare Serial, OpenMP, MPI, and Hadoop across 100 MB, 250 MB, and full inputs.
+4. **Combiner counters & zone totals** — [`phase3/extension/README.md`](extension/README.md): run `bash phase3/extension/test.sh`, then `counters.sh` (combiner off vs. on) and `zones.sh` (second MapReduce job).
 
 ## Stream formats
 

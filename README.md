@@ -188,6 +188,25 @@ Phase 2 report: [`docs/phase2_report.md`](docs/phase2_report.md) (diagram, scali
 
 Checked against serial by CTest `thread_pool_sample` (1, 2, 4, 8 threads).
 
+## Phase 3: Hadoop Streaming
+
+Phase 3 runs the trip aggregation as a C++ Hadoop Streaming pipeline with HDFS
+replication, combiner shuffle-traffic analysis, a second zone-totals MapReduce
+job, and worker-failure recovery. See [`phase3/README.md`](phase3/README.md) for
+stream contracts and reproduction order:
+
+- **Core Streaming (`mapper`, `reducer`, `combiner`):** [`phase3/core/README.md`](phase3/core/README.md)
+- **Hadoop cluster, HDFS staging, and failure recovery:** [`phase3/cluster/README.md`](phase3/cluster/README.md)
+- **Cross-model benchmark runner:** [`phase3/bench/compare.sh`](phase3/bench/compare.sh)
+- **Shuffle counters and zone-totals extension:** [`phase3/extension/README.md`](phase3/extension/README.md)
+
+Quick local reproduction on Linux (after building from the repository root):
+
+    bash phase3/check.sh
+    bash phase3/core/test.sh
+    bash phase3/extension/test.sh
+
+
 ### Phase 2 deliverables
 
 - Report: [`docs/phase2_report.pdf`](docs/phase2_report.pdf) (source `docs/phase2_report.md`; diagram from `scripts/plot_phase2_diagram.py`)
