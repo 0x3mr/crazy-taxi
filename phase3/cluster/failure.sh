@@ -54,8 +54,11 @@ event() { printf '%s %s\n' "$(stamp)" "$*" | tee -a "$timeline" >&2; }
 # --- verify the target before touching anything --------------------------
 hx yarn node -list -all > "$out/nodes-before.txt" 2>&1
 hx hdfs dfsadmin -report > "$out/report-before.txt" 2>&1
-grep -Eq "^[[:space:]]*$worker(\.[^:]*)?:[0-9]+[[:space:]]+RUNNING" "$out/nodes-before.txt" ||
-    die "$worker is not a RUNNING NodeManager (see $out/nodes-before.txt)"
+# The node ID (host:port) of the running NodeManager. YARN keeps LOST entries
+# from earlier runs under the same host name, so later checks use this ID.
+nm_id=$(grep -Eo "^[[:space:]]*$worker(\.[^:]*)?:[0-9]+[[:space:]]+RUNNING" "$out/nodes-before.txt" |
+    awk '{print $1}' | head -n 1)
+[[ -n $nm_id ]] || die "$worker is not a RUNNING NodeManager (see $out/nodes-before.txt)"
 grep -Eq "^Hostname: $worker(\.|$)" "$out/report-before.txt" ||
     die "$worker is not a live DataNode (see $out/report-before.txt)"
 live=$(sed -n 's/^Live datanodes (\([0-9]*\)).*/\1/p' "$out/report-before.txt" | head -n 1)
@@ -142,8 +145,9 @@ while :; do
         containers
     } >> "$offline"
 
-    if [[ -z $nm_lost ]] && grep -Eq "$worker[^[:space:]]*[[:space:]]+(LOST|UNHEALTHY|SHUTDOWN)" <<< "$nodes"; then
-        nm_lost=1; event "YARN marks $worker $(grep -Eo "$worker[^[:space:]]*[[:space:]]+[A-Z]+" <<< "$nodes" | awk '{print $2}' | head -n 1)"
+    nm_state=$(awk -v id="$nm_id" '$1 == id {print $2; exit}' <<< "$nodes")
+    if [[ -z $nm_lost ]] && [[ $nm_state =~ ^(LOST|UNHEALTHY|SHUTDOWN)$ ]]; then
+        nm_lost=1; event "YARN marks $worker $nm_state"
     fi
     if [[ -z $dn_dead ]] && awk -v w="$worker" '/^Dead datanodes/{d=1} d && $1=="Hostname:" && index($2,w)==1 {f=1} END{exit !f}' <<< "$report"; then
         dn_dead=1; event "NameNode lists $worker as a dead DataNode"
@@ -176,8 +180,19 @@ done
 # --- job history ------------------------------------------------------------
 job=$(sed -n 's/^job=//p' "$out/$(basename "$output").id" 2>/dev/null || true)
 if [[ -n $job && $job != unknown ]]; then
-    hx mapred job -history all "$job" > "$out/history.txt" 2>&1 ||
-        event "job history unavailable (is the JobHistory server running?)"
+    # The JobHistory server picks up a finished job's files after a short delay.
+    for (( t = 0; ; t += poll )); do
+        hx mapred job -history all "$job" > "$out/history.txt" 2>&1 && break
+        # Hadoop 3.4.1's history viewer can stop with StringIndexOutOfBoundsException
+        # (HostUtil.convertTrackerNameToHostName) while it lists killed attempts,
+        # after it has printed the job summary; keep that partial output.
+        grep -q '^Status:' "$out/history.txt" && break
+        if (( t >= 120 )); then
+            event "job history unavailable (is the JobHistory server running?)"
+            break
+        fi
+        sleep "$poll"
+    done
     grep -E 'attempt_|FAILED|KILLED' "$out/history.txt" > "$out/attempts.txt" 2>/dev/null || true
 fi
 hx yarn application -status "$app" > "$out/application.txt" 2>&1 || true
