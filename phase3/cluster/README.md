@@ -49,6 +49,31 @@ Web UIs are at <http://localhost:9870> (NameNode), <http://localhost:8088>
 (ResourceManager) and <http://localhost:19888> (JobHistory). Stop the cluster
 with `docker compose -f phase3/cluster/compose.yaml down`. This discards HDFS.
 
+The image runs Hadoop 3.4.1 on OpenJDK 1.8.0_212.
+
+### Hosts with about 4 GiB free
+
+`compose.small.yaml` overrides the memory settings for a small host such as
+Google Cloud Shell (2 vCPUs, 8 GB). Each NodeManager offers 768 MiB, so it
+runs one 512 MiB container at a time, and each container has a memory limit.
+Pass both files to every compose command:
+
+```bash
+C='-f phase3/cluster/compose.yaml -f phase3/cluster/compose.small.yaml'
+docker compose $C up -d
+export HADOOP_EXEC="docker compose $C exec -T client"
+```
+
+With one slot per worker, the ApplicationMaster takes a whole worker. If it
+lands on the worker that `failure.sh` targets, no task runs there and the test
+stops without killing anything. Kill the application, remove its output
+directory and run the test again.
+
+When you run `docker compose exec` by hand in an interactive shell, under
+`timeout` or with `&`, redirect stdin from `/dev/null`. Otherwise the shell
+stops the job when it reads the terminal. The scripts already run without a
+terminal.
+
 On the course VM, or any machine with a Hadoop client on `PATH`, leave
 `HADOOP_EXEC` unset. On a VM, run `failure.sh` only if you own the workers.
 Pass `WORKER_STOP` and `WORKER_START` as shown below.

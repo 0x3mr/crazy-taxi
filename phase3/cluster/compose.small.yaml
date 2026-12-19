@@ -1,0 +1,25 @@
+# Smaller memory profile for hosts with about 4 GB free, such as Cloud Shell.
+#   docker compose -f phase3/cluster/compose.yaml -f phase3/cluster/compose.small.yaml up -d
+# Each NodeManager runs one 512 MB container at a time and every daemon heap
+# is capped, so the whole cluster stays near 3.5 GB. mem_limit keeps an
+# overrun inside a Hadoop container instead of the host.
+x-small: &small
+  HADOOP_HEAPSIZE_MAX: 192m
+  YARN-SITE.XML_yarn.nodemanager.resource.memory-mb: "768"
+  YARN-SITE.XML_yarn.scheduler.maximum-allocation-mb: "768"
+  MAPRED-SITE.XML_yarn.app.mapreduce.am.resource.mb: "512"
+  MAPRED-SITE.XML_yarn.app.mapreduce.am.command-opts: -Xmx320m
+  MAPRED-SITE.XML_mapreduce.map.memory.mb: "512"
+  MAPRED-SITE.XML_mapreduce.reduce.memory.mb: "512"
+  MAPRED-SITE.XML_mapreduce.map.java.opts: -Xmx320m
+  MAPRED-SITE.XML_mapreduce.reduce.java.opts: -Xmx320m
+  MAPRED-SITE.XML_mapreduce.task.io.sort.mb: "64"
+
+services:
+  namenode: {environment: *small, mem_limit: 640m}
+  resourcemanager: {environment: *small, mem_limit: 640m}
+  historyserver: {environment: *small, mem_limit: 512m}
+  worker1: {environment: *small, mem_limit: 1400m}
+  worker2: {environment: *small, mem_limit: 1400m}
+  worker3: {environment: *small, mem_limit: 1400m}
+  client: {environment: *small, mem_limit: 768m}
