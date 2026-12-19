@@ -15,7 +15,7 @@ printf 'dataset,bytes,model,workers,repetition,wall_ms\n' > "$run/timings.csv"
 echo "Results: $run"
 for size in ${SIZES:-100 250 full}; do
   input="$local_dir/$size.csv"
-  test -s "$input"
+  test -s "$input" || die "Missing or empty input: $input"
   bytes=$(stat -c %s "$input")
   sha256sum "$input" >> "$run/input_hashes.txt"
   ref="$run/$size-reference.csv"
