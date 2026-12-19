@@ -15,7 +15,7 @@ part_dir=$1
 output=$2
 reducers=${ZONE_REDUCERS:-1}
 reference=${REFERENCE_CSV:-results/serial.csv}
-ext_work="$repo_root/phase3/work/extension"
+ext_work="phase3/work/extension"
 log_dir="$ext_work/logs"
 mkdir -p "$ext_work" "$log_dir"
 cd "$repo_root"
@@ -25,7 +25,7 @@ python_bin=$(command -v python3 || command -v python)
 
 bin=$(stream_bin_dir)
 for p in zone_mapper zone_reducer; do
-    [[ -x $bin/$p ]] || die "missing $bin/$p; build phase3 targets first"
+    [[ -f $bin/$p ]] || die "missing $bin/$p; build phase3 targets first"
 done
 
 zm=$(hx readlink -f "$bin/zone_mapper" | tr -d '\r')

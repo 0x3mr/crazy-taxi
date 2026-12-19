@@ -15,7 +15,7 @@ input=$1
 prefix=$2
 reducers=${REDUCERS:-4}
 reference=${REFERENCE_CSV:-results/serial.csv}
-ext_work="$repo_root/phase3/work/extension"
+ext_work="phase3/work/extension"
 log_dir="$ext_work/logs"
 mkdir -p "$ext_work" "$log_dir"
 cd "$repo_root"

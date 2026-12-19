@@ -1,0 +1,5 @@
+counter,without_combiner,with_combiner,reduction_pct,reducers,job_off,job_on
+Map output records,47316745,47316745,,4,job_1797674026469_0002,job_1797674026469_0003
+Combine input records,0,47448265,,4,job_1797674026469_0002,job_1797674026469_0003
+Combine output records,0,155525,,4,job_1797674026469_0002,job_1797674026469_0003
+Reduce shuffle bytes,1214567873,705058,99.9419,4,job_1797674026469_0002,job_1797674026469_0003
